@@ -20,6 +20,11 @@ import (
 // ImageURL generates a signed public URL for an artwork image.
 // It returns "" when the artwork has no ID, as the public image endpoint would reject the token.
 func ImageURL(ctx context.Context, artID model.ArtworkID, size int) string {
+	return ImageURLOpts(ctx, artID, size, false)
+}
+
+// ImageURLOpts is ImageURL with the square-crop flag the public image handler applies to resizing.
+func ImageURLOpts(ctx context.Context, artID model.ArtworkID, size int, square bool) string {
 	id := artID.String()
 	if id == "" {
 		return ""
@@ -29,6 +34,9 @@ func ImageURL(ctx context.Context, artID model.ArtworkID, size int) string {
 	params := url.Values{}
 	if size > 0 {
 		params.Add("size", strconv.Itoa(size))
+	}
+	if square {
+		params.Add("square", "true")
 	}
 	return PublicURL(ctx, uri, params)
 }

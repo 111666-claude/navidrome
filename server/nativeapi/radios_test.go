@@ -13,6 +13,7 @@ import (
 
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/core"
+	"github.com/navidrome/navidrome/core/artwork"
 	"github.com/navidrome/navidrome/core/auth"
 	"github.com/navidrome/navidrome/core/playlists"
 	"github.com/navidrome/navidrome/db"
@@ -52,7 +53,7 @@ var _ = Describe("Radio Image Endpoints", func() {
 		uploader = &fakeUploader{}
 		libs := core.NewLibrary(ds, nil, nil, events.NoopBroker(), noopPluginUnloader{})
 		users := core.NewUser(ds, noopPluginUnloader{})
-		nativeRouter := New(ds, nil, playlists.NewPlaylists(ds, nil), nil, libs, users, nil, nil, uploader, nil, nil)
+		nativeRouter := New(ds, nil, playlists.NewPlaylists(ds, nil), nil, libs, users, nil, nil, uploader, nil, nil, artwork.NewBatchCoverArt(ds))
 		router = server.JWTVerifier(nativeRouter)
 	})
 

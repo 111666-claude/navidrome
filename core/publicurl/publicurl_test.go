@@ -220,6 +220,24 @@ var _ = Describe("Public URL Utilities", func() {
 		})
 	})
 
+	Describe("ImageURLOpts", func() {
+		BeforeEach(func() {
+			conf.Update(func(c *conf.Options) { c.ShareURL = "https://share.example.com" })
+			auth.PublicTokenAuth = jwtauth.New("HS256", []byte("test secret"), nil)
+		})
+
+		It("adds the square flag only when requested", func() {
+			artID := model.NewArtworkID(model.KindMediaFileArtwork, "track-1", nil)
+			Expect(publicurl.ImageURLOpts(ctx, artID, 300, false)).ToNot(ContainSubstring("square="))
+			Expect(publicurl.ImageURLOpts(ctx, artID, 300, true)).To(ContainSubstring("square=true"))
+		})
+
+		It("matches ImageURL when square is false", func() {
+			artID := model.NewArtworkID(model.KindAlbumArtwork, "album-9", nil)
+			Expect(publicurl.ImageURLOpts(ctx, artID, 300, false)).To(Equal(publicurl.ImageURL(ctx, artID, 300)))
+		})
+	})
+
 	Describe("ShareURL", func() {
 		It("builds the share page URL under the configured ShareURL path", func() {
 			conf.Update(func(c *conf.Options) { c.ShareURL = "https://example.com/navi/" })

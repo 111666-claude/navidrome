@@ -7,6 +7,7 @@ import (
 	_ "github.com/navidrome/navidrome/adapters/gotaglib"
 	"github.com/navidrome/navidrome/conf/configtest"
 	"github.com/navidrome/navidrome/core"
+	"github.com/navidrome/navidrome/core/artwork"
 	"github.com/navidrome/navidrome/core/external"
 	"github.com/navidrome/navidrome/core/playlists"
 	_ "github.com/navidrome/navidrome/core/storage/local"
@@ -41,7 +42,7 @@ func newTestRouter(ds model.DataStore, pls playlists.Playlists, pluginManager Pl
 	}
 	libs := core.NewLibrary(ds, nil, nil, events.NoopBroker(), noopPluginUnloader{})
 	users := core.NewUser(ds, noopPluginUnloader{})
-	return New(ds, nil, pls, nil, libs, users, nil, pluginManager, nil, provider, nil)
+	return New(ds, nil, pls, nil, libs, users, nil, pluginManager, nil, provider, nil, artwork.NewBatchCoverArt(ds))
 }
 
 func putUsers(ctx context.Context, ds model.DataStore, users ...*model.User) {
