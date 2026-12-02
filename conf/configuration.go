@@ -67,69 +67,72 @@ type Options struct {
 	DefaultPlaylistPublicVisibility bool
 	PlaylistsPath                   string
 	SmartPlaylistRefreshDelay       time.Duration
-	AutoTranscodeDownload           bool
-	DefaultDownsamplingFormat       string
-	Search                          searchOptions  `json:",omitzero"`
-	Matcher                         matcherOptions `json:",omitzero"`
-	RecentlyAddedBy                 string
-	PreferSortTags                  bool
-	EnableNaturalSorting            bool
-	IgnoredArticles                 string
-	IndexGroups                     string
-	FFmpegPath                      string
-	MPVPath                         string
-	MPVCmdTemplate                  string
-	CoverArtPriority                string
-	CoverArtQuality                 int
-	EnableWebPEncoding              bool
-	ArtistArtPriority               string
-	ArtistImageFolder               string
-	DiscArtPriority                 string
-	LyricsPriority                  string
-	EnableGravatar                  bool
-	EnableFavourites                bool
-	EnableStarRating                bool
-	EnableUserEditing               bool
-	EnableArtworkUpload             bool
-	MaxImageUploadSize              string
-	MaxImageSize                    string
-	EnableSharing                   bool
-	ShareURL                        string
-	DefaultShareExpiration          time.Duration
-	DefaultDownloadableShare        bool
-	DefaultTheme                    string
-	DefaultLanguage                 string
-	DefaultUIVolume                 int
-	UISearchDebounceMs              int
-	UICoverArtSize                  int
-	UIAppendRemixers                bool // Whether to show remixers after the track artists in the UI
-	EnableReplayGain                bool
-	EnableCoverAnimation            bool
-	EnableNowPlaying                bool
-	UIPlaybackReportInterval        time.Duration
-	GATrackingID                    string
-	EnableLogRedacting              bool
-	AuthRequestLimit                int
-	AuthWindowLength                time.Duration
-	PasswordEncryptionKey           string
-	ExtAuth                         extAuthOptions
-	Plugins                         pluginsOptions
-	HTTPHeaders                     httpHeaderOptions   `json:",omitzero"`
-	Prometheus                      prometheusOptions   `json:",omitzero"`
-	Scanner                         scannerOptions      `json:",omitzero"`
-	Jukebox                         jukeboxOptions      `json:",omitzero"`
-	Backup                          backupOptions       `json:",omitzero"`
-	PID                             pidOptions          `json:",omitzero"`
-	Inspect                         inspectOptions      `json:",omitzero"`
-	Subsonic                        subsonicOptions     `json:",omitzero"`
-	Transcoding                     transcodingOptions  `json:",omitzero"`
-	LastFM                          lastfmOptions       `json:",omitzero"`
-	Deezer                          deezerOptions       `json:",omitzero"`
-	ListenBrainz                    listenBrainzOptions `json:",omitzero"`
-	Jellyfin                        jellyfinOptions     `json:",omitzero"`
-	EnableScrobbleHistory           bool
-	Tags                            map[string]TagConf `json:",omitempty"`
-	Agents                          string
+	// SmartPlaylistPreviewMaxConditions caps the number of top-level conditions for which the
+	// read-only smart playlist rule preview computes hit statistics (one COUNT query each).
+	SmartPlaylistPreviewMaxConditions int
+	AutoTranscodeDownload             bool
+	DefaultDownsamplingFormat         string
+	Search                            searchOptions  `json:",omitzero"`
+	Matcher                           matcherOptions `json:",omitzero"`
+	RecentlyAddedBy                   string
+	PreferSortTags                    bool
+	EnableNaturalSorting              bool
+	IgnoredArticles                   string
+	IndexGroups                       string
+	FFmpegPath                        string
+	MPVPath                           string
+	MPVCmdTemplate                    string
+	CoverArtPriority                  string
+	CoverArtQuality                   int
+	EnableWebPEncoding                bool
+	ArtistArtPriority                 string
+	ArtistImageFolder                 string
+	DiscArtPriority                   string
+	LyricsPriority                    string
+	EnableGravatar                    bool
+	EnableFavourites                  bool
+	EnableStarRating                  bool
+	EnableUserEditing                 bool
+	EnableArtworkUpload               bool
+	MaxImageUploadSize                string
+	MaxImageSize                      string
+	EnableSharing                     bool
+	ShareURL                          string
+	DefaultShareExpiration            time.Duration
+	DefaultDownloadableShare          bool
+	DefaultTheme                      string
+	DefaultLanguage                   string
+	DefaultUIVolume                   int
+	UISearchDebounceMs                int
+	UICoverArtSize                    int
+	UIAppendRemixers                  bool // Whether to show remixers after the track artists in the UI
+	EnableReplayGain                  bool
+	EnableCoverAnimation              bool
+	EnableNowPlaying                  bool
+	UIPlaybackReportInterval          time.Duration
+	GATrackingID                      string
+	EnableLogRedacting                bool
+	AuthRequestLimit                  int
+	AuthWindowLength                  time.Duration
+	PasswordEncryptionKey             string
+	ExtAuth                           extAuthOptions
+	Plugins                           pluginsOptions
+	HTTPHeaders                       httpHeaderOptions   `json:",omitzero"`
+	Prometheus                        prometheusOptions   `json:",omitzero"`
+	Scanner                           scannerOptions      `json:",omitzero"`
+	Jukebox                           jukeboxOptions      `json:",omitzero"`
+	Backup                            backupOptions       `json:",omitzero"`
+	PID                               pidOptions          `json:",omitzero"`
+	Inspect                           inspectOptions      `json:",omitzero"`
+	Subsonic                          subsonicOptions     `json:",omitzero"`
+	Transcoding                       transcodingOptions  `json:",omitzero"`
+	LastFM                            lastfmOptions       `json:",omitzero"`
+	Deezer                            deezerOptions       `json:",omitzero"`
+	ListenBrainz                      listenBrainzOptions `json:",omitzero"`
+	Jellyfin                          jellyfinOptions     `json:",omitzero"`
+	EnableScrobbleHistory             bool
+	Tags                              map[string]TagConf `json:",omitempty"`
+	Agents                            string
 
 	// DevFlags. These are used to enable/disable debugging and incomplete features
 	DevLogLevels                      map[string]string `json:",omitempty"`
@@ -419,6 +422,9 @@ func Load(noConfigDump bool) {
 
 	durationNonNegativeOrDefault(&s.SessionTimeout, consts.DefaultSessionTimeout)
 	durationNonNegativeOrDefault(&s.SmartPlaylistRefreshDelay, consts.DefaultSmartRefresh)
+	if s.SmartPlaylistPreviewMaxConditions <= 0 {
+		s.SmartPlaylistPreviewMaxConditions = consts.DefaultSmartPlaylistPreviewMaxConditions
+	}
 	durationNonNegativeOrDefault(&s.DefaultShareExpiration, consts.DefaultShareExpiration)
 	durationNonNegativeOrDefault(&s.UIPlaybackReportInterval, consts.DefaultUIPlaybackReportInterval)
 	durationNonNegativeOrDefault(&s.AuthWindowLength, consts.DefaultAuthWindowLength)

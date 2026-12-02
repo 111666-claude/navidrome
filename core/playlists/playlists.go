@@ -15,6 +15,7 @@ import (
 	"github.com/navidrome/navidrome/db/sqlb"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
+	"github.com/navidrome/navidrome/model/criteria"
 	"github.com/navidrome/navidrome/model/request"
 )
 
@@ -70,6 +71,11 @@ type Playlists interface {
 	ImportFile(ctx context.Context, absolutePath string, sync bool) (*model.Playlist, error)
 	ImportFromFolder(ctx context.Context, folder *model.Folder, filename string) (*model.Playlist, error)
 	ImportM3U(ctx context.Context, reader io.Reader) (*model.Playlist, error)
+
+	// Read-only smart playlist rule preview (never persists playlist changes)
+	PreviewRules(ctx context.Context, rules *criteria.Criteria, sampleSize int) (*model.PlaylistRulePreview, error)
+	PreviewRulesJSON(ctx context.Context, data []byte, sampleSize int) (*model.PlaylistRulePreview, error)
+	PreviewPlaylist(ctx context.Context, playlistID string, sampleSize int) (*model.PlaylistRulePreview, error)
 
 	// REST adapters
 	Repository() rest.Repository[model.Playlist]

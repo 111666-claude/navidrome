@@ -135,11 +135,17 @@ func (api *Router) addPlaylistRoute(r chi.Router) {
 			createPlaylistFromM3U(api.playlists)(w, r)
 		})
 
+		// Read-only rule preview for rules being edited; the body carries the criteria and no
+		// playlist is created or modified.
+		r.With(limitPlaylistJSON).Post("/preview", previewPlaylistRules(api.playlists))
+		r.With(limitPlaylistJSON).Post("/preview-rules", previewPlaylistRules(api.playlists))
+
 		r.Route("/{id}", func(r chi.Router) {
 			r.Use(server.URLParamsMiddleware)
 			r.Get("/", rest.Get(repo))
 			r.With(limitPlaylistJSON).Put("/", rest.Put(repo))
 			r.Delete("/", rest.Delete(repo))
+			r.Get("/preview", previewExistingPlaylist(api.playlists))
 			r.Post("/image", uploadPlaylistImage(api.playlists))
 			r.Delete("/image", deletePlaylistImage(api.playlists))
 		})

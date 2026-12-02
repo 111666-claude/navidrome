@@ -222,6 +222,10 @@ type PlaylistRepository interface {
 	FindByPath(ctx context.Context, path string) (*Playlist, error)
 	Tracks(ctx context.Context, playlistId string, refreshSmartPlaylist bool) PlaylistTrackRepository
 	GetPlaylists(ctx context.Context, mediaFileId string) (Playlists, error)
+	// PreviewRules evaluates a smart playlist rule read-only against the current user's visible
+	// library, reusing the formal criteria parsing and library/permission filtering. It must not
+	// persist any playlist or track changes.
+	PreviewRules(ctx context.Context, rules *criteria.Criteria, options PlaylistPreviewOptions) (*PlaylistRulePreview, error)
 }
 
 type PlaylistTrack struct {

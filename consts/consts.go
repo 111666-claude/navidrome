@@ -41,6 +41,14 @@ const (
 	DefaultShareExpiration = 8760 * time.Hour
 	CookieExpiry           = 365 * 24 * 3600 // One year
 
+	// DefaultSmartPlaylistPreviewSampleSize is the default number of tracks in a rule preview sample.
+	DefaultSmartPlaylistPreviewSampleSize = 25
+	// MaxSmartPlaylistPreviewSampleSize caps the sample size a preview request may ask for.
+	MaxSmartPlaylistPreviewSampleSize = 100
+	// DefaultSmartPlaylistPreviewMaxConditions is the default query-cost ceiling for previews:
+	// each top-level condition costs one COUNT query.
+	DefaultSmartPlaylistPreviewMaxConditions = 100
+
 	DBAnalyzeCheckSchedule = "@every 30m"
 	DBAnalyzeMaxAge        = 24 * time.Hour
 
