@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/db"
 	"github.com/navidrome/navidrome/log"
+	"github.com/navidrome/navidrome/model"
+	"github.com/navidrome/navidrome/persistence"
 	"github.com/spf13/cobra"
 )
 
@@ -47,9 +50,28 @@ func runSearchRebuild(ctx context.Context) {
 
 	fmt.Println("Rebuilding the search index...")
 	err := db.RebuildFTS(ctx, db.Db())
-	db.Close(ctx)
 	if err != nil {
+		db.Close(ctx)
 		log.Fatal("Error rebuilding the search index", err)
 	}
+
+	if conf.Server().Search.Lyrics {
+		fmt.Println("Rebuilding the lyrics search index...")
+		ds := CreateDataStore()
+		maintainer, ok := ds.(model.LyricsSearchIndexMaintainer)
+		if !ok {
+			db.Close(ctx)
+			log.Fatal("DataStore does not support the lyrics search index")
+		}
+		if err := maintainer.RebuildLyricsIndex(ctx); err != nil {
+			db.Close(ctx)
+			log.Fatal("Error rebuilding the lyrics search index", err)
+		}
+		if err := ds.Property().Put(ctx, persistence.LyricsFTSActiveKey, "1"); err != nil {
+			db.Close(ctx)
+			log.Fatal("Error recording lyrics index state", err)
+		}
+	}
+	db.Close(ctx)
 	fmt.Println("Search index rebuilt successfully.")
 }

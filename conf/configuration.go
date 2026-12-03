@@ -302,8 +302,11 @@ type extAuthOptions struct {
 }
 
 type searchOptions struct {
-	Backend    string
+	Backend string
+	// FullString switches the legacy backend to substring matching instead of prefix matching.
 	FullString bool
+	// Lyrics enables the optional full-text index of embedded track lyrics and lyrics hits in search3.
+	Lyrics bool
 }
 
 type matcherOptions struct {
@@ -1015,6 +1018,7 @@ func setViperDefaults() {
 	viper.SetDefault("defaultdownsamplingformat", consts.DefaultDownsamplingFormat)
 	viper.SetDefault("search.fullstring", false)
 	viper.SetDefault("search.backend", "fts")
+	viper.SetDefault("search.lyrics", false)
 	viper.SetDefault("matcher.preferstarred", true)
 	viper.SetDefault("matcher.fuzzythreshold", 85)
 	viper.SetDefault("recentlyaddedby", consts.RecentlyAddedByScan)

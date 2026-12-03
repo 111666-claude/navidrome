@@ -97,6 +97,7 @@ func runNavidrome(parentCtx context.Context) error {
 	g.Go(startArtworkWorker(ctx, artworkWorker))
 	g.Go(scheduleArtworkHousekeeping(ctx, artworkWorker))
 	g.Go(runInitialScan(ctx))
+	g.Go(reconcileLyricsSearchIndex(ctx))
 	if conf.Server().Scanner.Enabled {
 		g.Go(startScanWatcher(ctx))
 		g.Go(schedulePeriodicScan(ctx))
@@ -248,6 +249,32 @@ func runInitialScan(ctx context.Context) func() error {
 			}
 		} else {
 			log.Debug(ctx, "Initial scan not needed")
+		}
+		return nil
+	}
+}
+
+// reconcileLyricsSearchIndex builds or refreshes the optional lyrics full-text index once at
+// startup. It is a no-op when Search.Lyrics is disabled and never blocks server startup on error.
+func reconcileLyricsSearchIndex(ctx context.Context) func() error {
+	return func() error {
+		if !conf.Server().Search.Lyrics {
+			log.Debug(ctx, "Lyrics search index is DISABLED")
+			return nil
+		}
+		ds := CreateDataStore()
+		maintainer, ok := ds.(model.LyricsSearchIndexMaintainer)
+		if !ok {
+			return nil
+		}
+		release, acquired := scanner.LockForMaintenance()
+		if !acquired {
+			log.Debug(ctx, "Skipping lyrics index reconciliation because a scan is in progress; the scanner keeps the index current")
+			return nil
+		}
+		defer release()
+		if err := maintainer.ReconcileLyricsIndex(ctx); err != nil {
+			log.Error(ctx, "Error reconciling lyrics search index", err)
 		}
 		return nil
 	}

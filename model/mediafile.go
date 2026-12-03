@@ -609,4 +609,14 @@ type MediaFileRepository interface {
 	AnnotatedRepository
 	BookmarkableRepository
 	SearchableRepository[MediaFiles]
+
+	// SearchLyrics searches the optional full-text index of embedded lyrics. It returns no
+	// results when lyrics indexing is disabled, and each result carries a matched snippet.
+	SearchLyrics(ctx context.Context, q string, options ...QueryOptions) ([]LyricsSearchResult, error)
+}
+
+// LyricsSearchResult pairs a track matched through its lyrics with the snippet that explains the hit.
+type LyricsSearchResult struct {
+	MediaFile MediaFile
+	Snippet   string
 }

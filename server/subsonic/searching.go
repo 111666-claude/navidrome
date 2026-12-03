@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,7 +83,23 @@ func (api *Router) searchAll(ctx context.Context, sp *searchParams, musicFolderI
 	g.Go(callSearch(ctx, api.ds.MediaFile().Search, q, songOpts, &mediaFiles))
 	g.Go(callSearch(ctx, api.ds.Album().Search, q, albumOpts, &albums))
 	g.Go(callSearch(ctx, api.ds.Artist().Search, q, artistOpts, &artists))
+	var lyricHits []model.LyricsSearchResult
+	g.Go(func() error {
+		// Lyrics-only hits fill the slots metadata matches left. Both searches share the same
+		// pagination window, so merging the two pages and truncating to songCount stays correct.
+		if songOpts.Max == 0 {
+			return nil
+		}
+		hits, err := api.ds.MediaFile().SearchLyrics(ctx, q, songOpts)
+		if err != nil {
+			log.Error(ctx, "Error searching lyrics", "query", q, err)
+			return nil
+		}
+		lyricHits = hits
+		return nil
+	})
 	err := g.Wait()
+	mediaFiles = mergeLyricsHits(mediaFiles, lyricHits, sp.songCount)
 	if err == nil {
 		log.Debug(ctx, fmt.Sprintf("Search resulted in %d songs, %d albums and %d artists",
 			len(mediaFiles), len(albums), len(artists)), "query", sp.query, "elapsedTime", time.Since(start))
@@ -90,6 +107,48 @@ func (api *Router) searchAll(ctx context.Context, sp *searchParams, musicFolderI
 		log.Warn(ctx, "Search was interrupted", "query", sp.query, "elapsedTime", time.Since(start), err)
 	}
 	return mediaFiles, albums, artists
+}
+
+// mergeLyricsHits appends lyrics-only matches behind the metadata matches without duplicates,
+// truncating to the requested page size. Lyrics hits are already ranked by BM25 with a rowid
+// tiebreaker, and metadata hits keep the order their search strategy produced, so the combined
+// order is stable. Both inputs are already scoped to the request's offset by the repositories.
+func mergeLyricsHits(metadata model.MediaFiles, lyricHits []model.LyricsSearchResult, count int) model.MediaFiles {
+	if len(lyricHits) == 0 {
+		return metadata
+	}
+	merged := make(model.MediaFiles, 0, mergeCapacity(len(metadata)+len(lyricHits), count))
+	full := func() bool { return count > 0 && len(merged) >= count }
+	for i := range metadata {
+		mf := metadata[i]
+		if slices.IndexFunc(merged, func(existing model.MediaFile) bool { return existing.ID == mf.ID }) >= 0 {
+			continue
+		}
+		merged = append(merged, mf)
+		if full() {
+			return merged
+		}
+	}
+	for i := range lyricHits {
+		mf := lyricHits[i].MediaFile
+		if slices.IndexFunc(merged, func(existing model.MediaFile) bool { return existing.ID == mf.ID }) >= 0 {
+			continue
+		}
+		merged = append(merged, mf)
+		if full() {
+			break
+		}
+	}
+	return merged
+}
+
+// mergeCapacity bounds the result slice capacity to the page size while treating count=0 as
+// "no limit", matching the Subsonic songCount convention.
+func mergeCapacity(total, count int) int {
+	if count == 0 || total < count {
+		return total
+	}
+	return count
 }
 
 func (api *Router) Search2(r *http.Request) (*responses.Subsonic, error) {

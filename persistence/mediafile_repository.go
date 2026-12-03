@@ -180,7 +180,30 @@ func (r *mediaFileRepository) Put(ctx context.Context, m *model.MediaFile) error
 	if err := r.updateParticipants(ctx, m.ID, m.Participants); err != nil {
 		return err
 	}
-	return r.updateTags(ctx, m.ID, m.Tags)
+	if err := r.updateTags(ctx, m.ID, m.Tags); err != nil {
+		return err
+	}
+	return r.syncLyricsIndexForID(ctx, m.ID, m.Lyrics)
+}
+
+// syncLyricsIndexForID keeps the optional lyrics FTS entry aligned with a written track. It runs
+// inside the caller's transaction, and reads the row's rowid only while indexing is enabled.
+func (r *mediaFileRepository) syncLyricsIndexForID(ctx context.Context, id, rawLyrics string) error {
+	if !lyricsIndexEnabled() {
+		return nil
+	}
+	rowID, err := sqlrun.Value[int64](ctx, r.db, Select("rowid").From(r.tableName).Where(Eq{"id": id}))
+	if err != nil {
+		return err
+	}
+	if rawLyrics == "" || rawLyrics == "[]" {
+		return r.deleteLyricsIndex(ctx, rowID)
+	}
+	lyricList, err := model.MediaFile{Lyrics: rawLyrics}.StructuredLyrics()
+	if err != nil {
+		return err
+	}
+	return r.upsertLyricsIndex(ctx, rowID, lyricList)
 }
 
 func (r *mediaFileRepository) UpdateProbeData(ctx context.Context, id string, data string) error {
@@ -385,7 +408,38 @@ func (r *mediaFileRepository) FindByPaths(ctx context.Context, paths []string) (
 }
 
 func (r *mediaFileRepository) Delete(ctx context.Context, id string) error {
-	return r.delete(ctx, Eq{"id": id})
+	return r.deleteWithLyricsIndex(ctx, Eq{"id": id})
+}
+
+// deleteWithLyricsIndex removes matching tracks and their optional lyrics index entries.
+// Rowids are collected before the DELETE because contentless FTS5 needs an explicit 'delete'
+// command keyed by rowid, and afterwards the rows are gone.
+func (r *mediaFileRepository) deleteWithLyricsIndex(ctx context.Context, cond Sqlizer) error {
+	_, err := r.deleteWithLyricsIndexCount(ctx, cond)
+	return err
+}
+
+// deleteWithLyricsIndexCount is deleteWithLyricsIndex but reports the number of removed tracks.
+func (r *mediaFileRepository) deleteWithLyricsIndexCount(ctx context.Context, cond Sqlizer) (int64, error) {
+	if !lyricsIndexEnabled() {
+		del := Delete(r.tableName).Where(cond)
+		return r.executeSQL(ctx, del)
+	}
+	rowids, err := sqlrun.Column[int64](ctx, r.db,
+		r.newSelect(ctx).Columns("rowid").Where(cond))
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.executeSQL(ctx, Delete(r.tableName).Where(cond))
+	if err != nil {
+		return n, err
+	}
+	for _, rowID := range rowids {
+		if err := r.deleteLyricsIndex(ctx, rowID); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 func (r *mediaFileRepository) ReassignReferences(ctx context.Context, prevID, newID string) error {
@@ -416,8 +470,7 @@ func (r *mediaFileRepository) DeleteAllMissing(ctx context.Context) (int64, erro
 	if !user.IsAdmin {
 		return 0, rest.ErrPermissionDenied
 	}
-	del := Delete(r.tableName).Where(Eq{"missing": true})
-	return r.executeSQL(ctx, del)
+	return r.deleteWithLyricsIndexCount(ctx, Eq{"missing": true})
 }
 
 func (r *mediaFileRepository) DeleteMissing(ctx context.Context, ids []string) error {
@@ -425,7 +478,7 @@ func (r *mediaFileRepository) DeleteMissing(ctx context.Context, ids []string) e
 	if !user.IsAdmin {
 		return rest.ErrPermissionDenied
 	}
-	return r.delete(ctx,
+	return r.deleteWithLyricsIndex(ctx,
 		And{
 			Eq{"missing": true},
 			Eq{"id": ids},
