@@ -54,8 +54,8 @@ var _ = Describe("loadPluginWithConfig", func() {
 			Expect(manager.Start(GinkgoT().Context())).To(Succeed())
 			DeferCleanup(func(ctx SpecContext) { _ = manager.Stop(ctx) })
 
-			// Block the taskqueue data dir by creating a file where the directory should be
-			Expect(os.WriteFile(filepath.Join(dataDir, "plugins"), nil, 0600)).To(Succeed())
+			// Block the taskqueue database by creating a directory where the file should be
+			Expect(os.MkdirAll(filepath.Join(dataDir, "plugins", "test-taskqueue", "taskqueue.db"), 0700)).To(Succeed())
 
 			err := manager.EnablePlugin(GinkgoT().Context(), "test-taskqueue")
 			Expect(err).To(MatchError(ContainSubstring("creating Task service")))

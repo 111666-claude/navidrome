@@ -56,6 +56,16 @@ func ComputeFileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// identityChanged reports whether a stored manifest JSON and a new manifest
+// belong to different plugin identities.
+func identityChanged(oldManifestJSON string, newManifest *Manifest) bool {
+	var old Manifest
+	if err := json.Unmarshal([]byte(oldManifestJSON), &old); err != nil {
+		return true // unreadable stored manifest: assume a different identity
+	}
+	return pluginIdentity(&old) != pluginIdentity(newManifest)
+}
+
 // addPluginToDB adds a new plugin to the database as disabled.
 func (m *Manager) addPluginToDB(ctx context.Context, repo model.PluginRepository, name, path string, metadata *PluginMetadata) error {
 	manifest, err := marshalManifest(metadata.Manifest)
@@ -93,6 +103,13 @@ func (m *Manager) updatePluginInDB(ctx context.Context, repo model.PluginReposit
 			log.Debug(ctx, "Plugin not loaded during change", "plugin", dbPlugin.ID, err)
 		}
 	}
+	// A different identity taking over this name must not inherit the previous
+	// owner's data. If the removal fails, the load-time identity check resets it.
+	if identityChanged(dbPlugin.Manifest, metadata.Manifest) {
+		if err := removePluginData(ctx, dbPlugin.ID); err != nil {
+			log.Error(ctx, "Failed to remove data of the plugin's previous identity", "plugin", dbPlugin.ID, err)
+		}
+	}
 	dbPlugin.Path = path
 	dbPlugin.Manifest = manifest
 	dbPlugin.SHA256 = metadata.SHA256
@@ -115,6 +132,11 @@ func (m *Manager) removePluginFromDB(ctx context.Context, repo model.PluginRepos
 		if err := m.unloadPlugin(ctx, pluginID); err != nil {
 			log.Debug(ctx, "Plugin not loaded during removal", "plugin", pluginID, err)
 		}
+	}
+	// Remove the plugin's private data before its DB row, so a failed or
+	// interrupted removal is retried by the next sync.
+	if err := removePluginData(ctx, pluginID); err != nil {
+		return fmt.Errorf("removing plugin data: %w", err)
 	}
 	if err := repo.Delete(ctx, pluginID); err != nil {
 		return fmt.Errorf("deleting plugin from DB: %w", err)

@@ -326,6 +326,15 @@ func (m *Manager) loadPluginWithConfig(p *model.Plugin) error {
 		return fmt.Errorf("opening package: %w", err)
 	}
 
+	// Bind persistent data to this plugin's identity before any host service
+	// can touch it; a failure fails the load rather than exposing another
+	// plugin's data.
+	if needsDataDir(pkg.Manifest) {
+		if err := preparePluginDataDir(ctx, p.ID, pkg.Manifest); err != nil {
+			return fmt.Errorf("preparing plugin data: %w", err)
+		}
+	}
+
 	pluginManifest := buildExtismManifest(pkg, pluginConfig)
 
 	// Configure filesystem access for library permission, applied per instance

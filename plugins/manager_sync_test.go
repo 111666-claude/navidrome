@@ -2,9 +2,14 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
+	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/core/scrobbler"
 	"github.com/navidrome/navidrome/model"
 	. "github.com/onsi/ginkgo/v2"
@@ -104,6 +109,174 @@ var _ = Describe("removePluginFromDB", func() {
 		remaining, err := buffer.Length(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(remaining).To(Equal(int64(1)), "builtin scrobbler queue must not be wiped")
+	})
+})
+
+var _ = Describe("plugin data lifecycle", func() {
+	const pluginFile = "same-name" + PackageExtension
+
+	var (
+		ctx        context.Context
+		m          *Manager
+		repo       model.PluginRepository
+		pluginsDir string
+		dataDir    string
+		wasmBytes  []byte
+	)
+
+	kvManifest := func(name, author, version string) *Manifest {
+		return &Manifest{
+			Name: name, Author: author, Version: version,
+			Permissions: &Permissions{Kvstore: &KVStorePermission{}},
+		}
+	}
+
+	writePlugin := func(manifest *Manifest) {
+		GinkgoHelper()
+		Expect(createTestPackage(filepath.Join(pluginsDir, pluginFile), manifest, wasmBytes)).To(Succeed())
+	}
+
+	type kvInput struct {
+		Operation string `json:"operation"`
+		Key       string `json:"key"`
+		Value     []byte `json:"value,omitempty"`
+	}
+	type kvOutput struct {
+		Value  []byte  `json:"value,omitempty"`
+		Exists bool    `json:"exists,omitempty"`
+		Error  *string `json:"error,omitempty"`
+	}
+
+	kvCall := func(op, key string, value []byte) *kvOutput {
+		GinkgoHelper()
+		m.mu.RLock()
+		p := m.plugins["same-name"]
+		m.mu.RUnlock()
+		Expect(p).ToNot(BeNil(), "plugin must be loaded")
+
+		instance, err := p.instance(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		defer instance.Close(ctx)
+
+		inputBytes, err := json.Marshal(kvInput{Operation: op, Key: key, Value: value})
+		Expect(err).ToNot(HaveOccurred())
+		_, outputBytes, err := instance.CallWithContext(ctx, "nd_test_kvstore", inputBytes)
+		Expect(err).ToNot(HaveOccurred())
+
+		var output kvOutput
+		Expect(json.Unmarshal(outputBytes, &output)).To(Succeed())
+		if output.Error != nil {
+			Fail("kvstore call failed: " + *output.Error)
+		}
+		return &output
+	}
+
+	BeforeEach(func() {
+		ctx = adminContext(GinkgoT().Context())
+		pluginsDir = GinkgoT().TempDir()
+		dataDir = GinkgoT().TempDir()
+		conf.Update(func(c *conf.Options) {
+			c.Plugins.Enabled = true
+			c.Plugins.Folder = conf.NewDir(pluginsDir)
+			c.Plugins.AutoReload = false
+			c.DataFolder = conf.NewDir(dataDir)
+		})
+
+		pkg, err := openPackage(filepath.Join(testdataDir, "test-kvstore"+PackageExtension))
+		Expect(err).ToNot(HaveOccurred())
+		wasmBytes = pkg.WasmBytes
+
+		ds := newTestDataStore()
+		repo = ds.Plugin()
+		m = &Manager{
+			plugins:        make(map[string]*plugin),
+			ds:             ds,
+			metrics:        noopMetricsRecorder{},
+			subsonicRouter: http.NotFoundHandler(),
+		}
+		DeferCleanup(func() {
+			m.mu.RLock()
+			var ids []string
+			for id := range m.plugins {
+				ids = append(ids, id)
+			}
+			m.mu.RUnlock()
+			for _, id := range ids {
+				_ = m.unloadPlugin(ctx, id)
+			}
+		})
+	})
+
+	pluginDataDir := func() string { return filepath.Join(dataDir, "plugins", "same-name") }
+
+	installAndEnable := func(manifest *Manifest) {
+		GinkgoHelper()
+		writePlugin(manifest)
+		Expect(m.syncPlugins(ctx, pluginsDir)).To(Succeed())
+		Expect(m.EnablePlugin(ctx, "same-name")).To(Succeed())
+	}
+
+	It("does not let a different identity inherit KV state after uninstall and reinstall", func() {
+		installAndEnable(kvManifest("Identity One", "Author One", "1.0.0"))
+		kvCall("set", "state", []byte("owned-by-one"))
+
+		// Uninstall, then install an unrelated plugin under the same file name
+		Expect(os.Remove(filepath.Join(pluginsDir, pluginFile))).To(Succeed())
+		Expect(m.syncPlugins(ctx, pluginsDir)).To(Succeed())
+		_, err := repo.Get(ctx, "same-name")
+		Expect(err).To(MatchError(model.ErrNotFound))
+		_, err = os.Stat(pluginDataDir())
+		Expect(os.IsNotExist(err)).To(BeTrue(), "removal must delete the plugin's data")
+
+		installAndEnable(kvManifest("Identity Two", "Author Two", "1.0.0"))
+		Expect(kvCall("get", "state", nil).Exists).To(BeFalse(),
+			"the new identity must not read the previous plugin's KV state")
+	})
+
+	It("keeps the KV state across an in-place upgrade", func() {
+		installAndEnable(kvManifest("Identity One", "Author One", "1.0.0"))
+		kvCall("set", "state", []byte("owned-by-one"))
+
+		installAndEnable(kvManifest("Identity One", "Author One", "2.0.0"))
+		Expect(kvCall("get", "state", nil).Value).To(Equal([]byte("owned-by-one")))
+	})
+
+	It("does not let a replacement with a different identity inherit KV state", func() {
+		installAndEnable(kvManifest("Identity One", "Author One", "1.0.0"))
+		kvCall("set", "state", []byte("owned-by-one"))
+
+		// Replace the file in place with an unrelated plugin, without uninstalling
+		installAndEnable(kvManifest("Identity Two", "Author Two", "1.0.0"))
+		Expect(kvCall("get", "state", nil).Exists).To(BeFalse(),
+			"the replacement must not read the previous plugin's KV state")
+	})
+
+	It("retries the removal on the next sync when deleting the data fails", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Windows does not block directory renames via chmod")
+		}
+		installAndEnable(kvManifest("Identity One", "Author One", "1.0.0"))
+		kvCall("set", "state", []byte("owned-by-one"))
+
+		Expect(os.Remove(filepath.Join(pluginsDir, pluginFile))).To(Succeed())
+
+		// Simulate an interrupted removal: the data directory cannot be deleted
+		Expect(os.Chmod(filepath.Join(dataDir, "plugins"), 0500)).To(Succeed())
+		DeferCleanup(func() { _ = os.Chmod(filepath.Join(dataDir, "plugins"), 0700) })
+
+		Expect(m.syncPlugins(ctx, pluginsDir)).To(Succeed())
+		_, err := repo.Get(ctx, "same-name")
+		Expect(err).ToNot(HaveOccurred(), "a failed data removal must keep the DB row for a retry")
+		_, err = os.Stat(pluginDataDir())
+		Expect(err).ToNot(HaveOccurred(), "a failed removal must not delete the data partially")
+
+		// The next sync completes the removal
+		Expect(os.Chmod(filepath.Join(dataDir, "plugins"), 0700)).To(Succeed())
+		Expect(m.syncPlugins(ctx, pluginsDir)).To(Succeed())
+		_, err = repo.Get(ctx, "same-name")
+		Expect(err).To(MatchError(model.ErrNotFound))
+		_, err = os.Stat(pluginDataDir())
+		Expect(os.IsNotExist(err)).To(BeTrue())
 	})
 })
 
