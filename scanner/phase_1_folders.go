@@ -247,30 +247,11 @@ func (p *phaseFolders) processFolder(entry *folderEntry) (*folderEntry, error) {
 		dbTracks[mf.Path] = &mf
 	}
 
-	// Get list of files to import, based on modtime (or all if fullScan),
-	// leave in dbTracks only tracks that are missing (not found in the FS)
-	filesToImport := make(map[string]*model.MediaFile, len(entry.audioFiles))
-	for afPath, af := range entry.audioFiles {
-		fullPath := path.Join(entry.path, afPath)
-		dbTrack, foundInDB := dbTracks[fullPath]
-		if !foundInDB || entry.job.lib.FullScanInProgress {
-			filesToImport[fullPath] = dbTrack
-		} else {
-			info, err := af.Info()
-			if err != nil {
-				log.Warn(p.ctx, "Scanner: Error getting file info", "folder", entry.path, "file", af.Name(), err)
-				p.state.sendWarning(fmt.Sprintf("Error getting file info for %s/%s: %v", entry.path, af.Name(), err))
-				return entry, nil
-			}
-			if info.ModTime().After(dbTrack.UpdatedAt) || dbTrack.Missing {
-				filesToImport[fullPath] = dbTrack
-			}
-		}
-		delete(dbTracks, fullPath)
+	filesToImport, err := planFolderFiles(p.ctx, entry, dbTracks)
+	if err != nil {
+		p.state.sendWarning(err.Error())
+		return entry, nil
 	}
-
-	// Remaining dbTracks are tracks that were not found in the FS, so they should be marked as missing
-	entry.missingTracks = slices.Collect(maps.Values(dbTracks))
 
 	// Load metadata from files that need to be imported
 	if len(filesToImport) > 0 {
@@ -288,22 +269,56 @@ func (p *phaseFolders) processFolder(entry *folderEntry) (*folderEntry, error) {
 	return entry, nil
 }
 
+// planFolderFiles classifies the folder's audio files against its DB tracks, mirroring the real
+// scan's identity rules: it returns the files whose tags must be (re)read, and leaves in
+// entry.missingTracks the DB tracks with no matching file on disk.
+func planFolderFiles(ctx context.Context, entry *folderEntry, dbTracks map[string]*model.MediaFile) (map[string]*model.MediaFile, error) {
+	filesToImport := make(map[string]*model.MediaFile, len(entry.audioFiles))
+	for afPath, af := range entry.audioFiles {
+		fullPath := path.Join(entry.path, afPath)
+		dbTrack, foundInDB := dbTracks[fullPath]
+		if !foundInDB || entry.job.lib.FullScanInProgress {
+			filesToImport[fullPath] = dbTrack
+		} else {
+			info, err := af.Info()
+			if err != nil {
+				log.Warn(ctx, "Scanner: Error getting file info", "folder", entry.path, "file", af.Name(), err)
+				return nil, fmt.Errorf("error getting file info for %s/%s: %w", entry.path, af.Name(), err)
+			}
+			if info.ModTime().After(dbTrack.UpdatedAt) || dbTrack.Missing {
+				filesToImport[fullPath] = dbTrack
+			}
+		}
+		delete(dbTracks, fullPath)
+	}
+
+	// Remaining dbTracks are tracks that were not found in the FS, so they would be marked missing
+	entry.missingTracks = slices.Collect(maps.Values(dbTracks))
+	return filesToImport, nil
+}
+
 const filesBatchSize = 200
 
 // loadTagsFromFiles reads metadata from the files in the given list and populates
 // the entry's tracks and tags with the results.
 func (p *phaseFolders) loadTagsFromFiles(entry *folderEntry, toImport map[string]*model.MediaFile) error {
+	return readTagsFromFiles(p.ctx, entry, toImport)
+}
+
+// readTagsFromFiles is the write-free part of loadTagsFromFiles: it only reads tags and builds the
+// in-memory MediaFile models, so both the scan and the read-only preview resolve identity the same.
+func readTagsFromFiles(ctx context.Context, entry *folderEntry, toImport map[string]*model.MediaFile) error {
 	tracks := make([]model.MediaFile, 0, len(toImport))
 	uniqueTags := make(map[string]model.Tag, len(toImport))
 	for chunk := range slice.CollectChunks(maps.Keys(toImport), filesBatchSize) {
 		allInfo, err := entry.job.fs.ReadTags(chunk...)
 		if err != nil {
-			log.Warn(p.ctx, "Scanner: Error extracting metadata from files. Skipping", "folder", entry.path, err)
+			log.Warn(ctx, "Scanner: Error extracting metadata from files. Skipping", "folder", entry.path, err)
 			return err
 		}
 		for filePath, info := range allInfo {
 			md := metadata.New(filePath, info)
-			track := md.ToMediaFile(p.ctx, entry.job.lib, entry.id)
+			track := md.ToMediaFile(ctx, entry.job.lib, entry.id)
 			tracks = append(tracks, track)
 			for _, t := range track.Tags.FlattenAll() {
 				uniqueTags[t.ID] = t

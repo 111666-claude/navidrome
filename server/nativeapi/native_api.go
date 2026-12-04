@@ -97,6 +97,7 @@ func (api *Router) routes() http.Handler {
 			api.addUserLibraryRoute(r)
 			api.addPluginRoute(r)
 			api.addMetadataRoute(r)
+			api.addScanPreviewRoute(r)
 			rx(r, "/library", api.libs.Repository(), true)
 		})
 	})

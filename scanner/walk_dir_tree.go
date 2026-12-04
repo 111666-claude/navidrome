@@ -133,6 +133,7 @@ func loadDir(ctx context.Context, job *scanJob, dirPath string, checker *IgnoreC
 
 	entries := fullReadDir(ctx, dirFile)
 	children = make([]string, 0, len(entries))
+	considered := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		entryPath := path.Join(dirPath, entry.Name())
 		if checker.ShouldIgnore(ctx, entryPath) {
@@ -151,6 +152,7 @@ func loadDir(ctx context.Context, job *scanJob, dirPath string, checker *IgnoreC
 		if isIgnoredEntry(entry.Name(), isDir) {
 			continue
 		}
+		considered = append(considered, entry.Name())
 		if isDir && isDirReadable(ctx, job.fs, entryPath) {
 			children = append(children, entryPath)
 			folder.numSubFolders++
@@ -180,6 +182,8 @@ func loadDir(ctx context.Context, job *scanJob, dirPath string, checker *IgnoreC
 			}
 		}
 	}
+	folder.dirStatTime = dirInfo.ModTime()
+	folder.entryNames = considered
 	return folder, children, nil
 }
 

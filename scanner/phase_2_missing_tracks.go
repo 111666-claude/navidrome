@@ -112,19 +112,36 @@ func (p *phaseMissingTracks) stages() []ppl.Stage[*missingTracks] {
 	}
 }
 
-func (p *phaseMissingTracks) processMissingTracks(in *missingTracks) (*missingTracks, error) {
-	hasMatches := false
+// Move match kinds, in the same priority order processMissingTracks applies them.
+const (
+	MoveMatchExact      = "exact"
+	MoveMatchSamePID    = "same-pid"
+	MoveMatchEquivalent = "equivalent"
+)
+
+// MoveMatch pairs a missing track with the file that would take its place during a real scan,
+// without touching the database. Match says which identity rule selected Target.
+type MoveMatch struct {
+	Missing model.MediaFile
+	Target  model.MediaFile
+	Match   string
+}
+
+// selectMovePairs applies phase 2's PID-grouped identity rules to one group of missing and matched
+// tracks. It returns the selected pairs plus the missing and matched tracks left unpaired, so the
+// read-only preview can report moves, missing files and new files using the real scan's logic.
+func selectMovePairs(missing, matched model.MediaFiles) (pairs []MoveMatch, remainingMissing, remainingMatched model.MediaFiles) {
 	// Track which matched entries have already been consumed, so each matched track
 	// is only used once. Without this, the same matched track could be paired with
 	// multiple missing tracks, creating duplicate records with the same path.
-	usedMatched := make(map[string]bool, len(in.matched))
+	usedMatched := make(map[string]bool, len(matched))
 
-	for _, ms := range in.missing {
+	for _, ms := range missing {
 		var exactMatch model.MediaFile
 		var equivalentMatch model.MediaFile
 
 		// Identify exact and equivalent matches
-		for _, mt := range in.matched {
+		for _, mt := range matched {
 			if usedMatched[mt.ID] {
 				continue
 			}
@@ -139,45 +156,62 @@ func (p *phaseMissingTracks) processMissingTracks(in *missingTracks) (*missingTr
 
 		// Use the exact match if found
 		if exactMatch.ID != "" {
-			log.Debug(p.ctx, "Scanner: Found missing track in a new place", "missing", ms.Path, "movedTo", exactMatch.Path, "lib", in.lib.Name)
-			err := p.moveMatched(exactMatch, ms)
-			if err != nil {
-				log.Error(p.ctx, "Scanner: Error moving matched track", "missing", ms.Path, "movedTo", exactMatch.Path, "lib", in.lib.Name, err)
-				return nil, err
-			}
+			pairs = append(pairs, MoveMatch{Missing: ms, Target: exactMatch, Match: MoveMatchExact})
 			usedMatched[exactMatch.ID] = true
-			p.totalMatched.Add(1)
-			hasMatches = true
 			continue
 		}
 
 		// If there is only one missing and one matched track, consider them equivalent (same PID)
-		if len(in.missing) == 1 && len(in.matched) == 1 && !usedMatched[in.matched[0].ID] {
-			singleMatch := in.matched[0]
-			log.Debug(p.ctx, "Scanner: Found track with same persistent ID in a new place", "missing", ms.Path, "movedTo", singleMatch.Path, "lib", in.lib.Name)
-			err := p.moveMatched(singleMatch, ms)
-			if err != nil {
-				log.Error(p.ctx, "Scanner: Error updating matched track", "missing", ms.Path, "movedTo", singleMatch.Path, "lib", in.lib.Name, err)
-				return nil, err
-			}
-			usedMatched[singleMatch.ID] = true
-			p.totalMatched.Add(1)
-			hasMatches = true
+		if len(missing) == 1 && len(matched) == 1 && !usedMatched[matched[0].ID] {
+			pairs = append(pairs, MoveMatch{Missing: ms, Target: matched[0], Match: MoveMatchSamePID})
+			usedMatched[matched[0].ID] = true
 			continue
 		}
 
 		// Use the equivalent match if no other better match was found
 		if equivalentMatch.ID != "" {
-			log.Debug(p.ctx, "Scanner: Found missing track with same base path", "missing", ms.Path, "movedTo", equivalentMatch.Path, "lib", in.lib.Name)
-			err := p.moveMatched(equivalentMatch, ms)
-			if err != nil {
-				log.Error(p.ctx, "Scanner: Error updating matched track", "missing", ms.Path, "movedTo", equivalentMatch.Path, "lib", in.lib.Name, err)
-				return nil, err
-			}
+			pairs = append(pairs, MoveMatch{Missing: ms, Target: equivalentMatch, Match: MoveMatchEquivalent})
 			usedMatched[equivalentMatch.ID] = true
-			p.totalMatched.Add(1)
-			hasMatches = true
 		}
+	}
+
+	for _, ms := range missing {
+		if !isPairedMissing(ms, pairs) {
+			remainingMissing = append(remainingMissing, ms)
+		}
+	}
+	for _, mt := range matched {
+		if !usedMatched[mt.ID] {
+			remainingMatched = append(remainingMatched, mt)
+		}
+	}
+	return pairs, remainingMissing, remainingMatched
+}
+
+func isPairedMissing(mf model.MediaFile, pairs []MoveMatch) bool {
+	for _, pair := range pairs {
+		if pair.Missing.ID == mf.ID {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *phaseMissingTracks) processMissingTracks(in *missingTracks) (*missingTracks, error) {
+	hasMatches := false
+
+	pairs, _, _ := selectMovePairs(in.missing, in.matched)
+	for _, pair := range pairs {
+		log.Debug(p.ctx, "Scanner: Found missing track in a new place", "missing", pair.Missing.Path,
+			"movedTo", pair.Target.Path, "match", pair.Match, "lib", in.lib.Name)
+		err := p.moveMatched(pair.Target, pair.Missing)
+		if err != nil {
+			log.Error(p.ctx, "Scanner: Error moving matched track", "missing", pair.Missing.Path,
+				"movedTo", pair.Target.Path, "lib", in.lib.Name, err)
+			return nil, err
+		}
+		p.totalMatched.Add(1)
+		hasMatches = true
 	}
 
 	// If any matches were found in this missingTracks group, return nil

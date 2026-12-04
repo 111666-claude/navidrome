@@ -57,6 +57,12 @@ type folderEntry struct {
 	artists             model.Artists
 	tags                model.TagList
 	missingTracks       []*model.MediaFile
+
+	// Snapshot of the folder as first read, used to detect tree changes while a read-only preview runs.
+	// dirStatTime is the directory's own modtime (unlike modTime, which loadDir raises to the newest
+	// child file), and entryNames lists only entries the walk did not ignore.
+	dirStatTime time.Time
+	entryNames  []string
 }
 
 func (f *folderEntry) hasNoFiles() bool {
